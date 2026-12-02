@@ -107,7 +107,8 @@ No event logging or data storage - this is purely an auth gateway.
 Android Credential Manager, without Google Password Manager:
 - Install Bitwarden (Proton Pass should work the same way)
 - Settings -> Passwords, passkeys & accounts: set Bitwarden as the preferred service, disable Google
-- Register the passkey in Vanadium; login works with Bitwarden's fingerprint/unlock prompt
+- Register the passkey in Vanadium; login works with Bitwarden's fingerprint/unlock prompt, both via
+  the button and via conditional UI (passkey listed in the password field autofill)
 - Bitwarden passkeys are synced through its cloud (not device-bound)
 
 **Other options:**
