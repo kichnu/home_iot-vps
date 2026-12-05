@@ -55,77 +55,116 @@ python3 -c "import secrets; print(secrets.token_hex(32))"
 
 ## Systemd Service
 
+The app runs on Flask's built-in threaded server, bound to `127.0.0.1` only; Nginx is the single
+public entry point. Gunicorn is not used: there is one admin user, and `flask-limiter` keeps its
+counters in process memory, so a single process is required anyway.
+
 Create `/etc/systemd/system/home-iot.service`:
 
 ```ini
 [Unit]
-Description=IoT Gateway
-After=network.target
+Description=IoT Gateway (Flask auth proxy)
+After=network-online.target
+Wants=network-online.target
 
 [Service]
 Type=simple
 User=<user>
+Group=<user>
 WorkingDirectory=/opt/home-iot
-Environment=PATH=/opt/home-iot/.venv/bin
-ExecStart=/opt/home-iot/.venv/bin/gunicorn -w 4 -b 127.0.0.1:5001 app:app
-Restart=always
+EnvironmentFile=/opt/home-iot/.env
+ExecStart=/opt/home-iot/.venv/bin/python /opt/home-iot/app.py
+Restart=on-failure
+RestartSec=5
+
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/home-iot/data
 
 [Install]
 WantedBy=multi-user.target
 ```
 
+`.env` must be readable only by the service user (`chmod 600`).
+
 ```bash
 sudo systemctl daemon-reload
-sudo systemctl enable home-iot
-sudo systemctl start home-iot
-sudo systemctl restart home-iot
+sudo systemctl enable --now home-iot
+journalctl -u home-iot -f
 ```
 
 ## Nginx Configuration
 
-Key locations in `/etc/nginx/sites-available/home-iot`:
+Sketch of `/etc/nginx/sites-available/home-iot` (TLS lines are added by `certbot --nginx`):
 
 ```nginx
-# Admin Panel API (port 5001)
-location /api/session-info {
-    proxy_pass http://127.0.0.1:5001;
-    proxy_set_header Host $http_host;
-    proxy_set_header X-Real-IP $remote_addr;
-    proxy_set_header Cookie $http_cookie;
-}
+server {
+    server_name app.example.com;
 
-location /api/device-health/ {
-    proxy_pass http://127.0.0.1:5001;
-    proxy_set_header Host $http_host;
-    proxy_set_header X-Real-IP $remote_addr;
-    proxy_set_header Cookie $http_cookie;
-}
+    # Flask app: login, dashboard, session/health/WebAuthn APIs
+    location / {
+        proxy_pass http://127.0.0.1:5001;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
 
-# Auth check for device proxy
-location = /api/auth-check {
-    internal;
-    proxy_pass http://127.0.0.1:5001/api/auth-check;
-    proxy_set_header Cookie $http_cookie;
-    proxy_pass_request_body off;
-    proxy_set_header Content-Length "";
-}
+    # Session check used by auth_request (exempt from rate limiting in Flask)
+    location = /api/auth-check {
+        internal;
+        proxy_pass http://127.0.0.1:5001/api/auth-check;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header Cookie $http_cookie;
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+    }
 
-# Device proxy (WireGuard)
-location /device/top_off_water/ {
-    auth_request /api/auth-check;
-    error_page 401 = @login_redirect;
-    proxy_pass http://192.168.10.2/;
-}
+    # Expired session: browser navigation goes to the login page, but background
+    # requests (fetch/XHR polling from device dashboards) get a plain 401.
+    # Redirecting them would make every poll load /login and exhaust its rate limit.
+    location @login_redirect {
+        if ($http_sec_fetch_mode ~ ^(cors|no-cors|same-origin|websocket)$) {
+            return 401;
+        }
+        return 302 /login?next=$request_uri;
+    }
 
-# Main app
-location / {
-    proxy_pass http://127.0.0.1:5001;
-    proxy_set_header Host $http_host;
-    proxy_set_header X-Real-IP $remote_addr;
+    # One block per device (WireGuard -> LAN); every device location needs auth_request
+    location /device/my_device/ {
+        auth_request /api/auth-check;
+        error_page 401 = @login_redirect;
+        proxy_pass http://192.168.10.X/;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_http_version 1.1;
+        proxy_connect_timeout 10s;
+        proxy_read_timeout 30s;
+        proxy_intercept_errors on;
+        error_page 502 503 504 = @device_offline;
+    }
+
+    location @device_offline {
+        default_type text/html;
+        return 503 '<!DOCTYPE html><html><body><h1>Device offline</h1><a href="/dashboard">Back</a></body></html>';
+    }
+
+    access_log /var/log/nginx/home-iot.access.log;
+    error_log /var/log/nginx/home-iot.error.log;
 }
 ```
-sudo nginx -t && sudo systemctl reload nginx
 
+Set `server_tokens off;` in `/etc/nginx/nginx.conf`.
+
+```bash
+sudo nginx -t && sudo systemctl reload nginx
+```
 
 ## Adding Devices
 

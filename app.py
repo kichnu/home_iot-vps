@@ -508,7 +508,8 @@ def csrf_error(error):
 def run_admin_server():
     """Run HTTP server for Admin Panel (Nginx handles SSL)"""
     logging.info(f"Starting Admin server on port {Config.ADMIN_PORT} (HTTP - Nginx handles SSL)")
-    app.run(host='0.0.0.0', port=Config.ADMIN_PORT, debug=False, threaded=True)
+    # Loopback only: Nginx is the single entry point, the app must not depend on the firewall
+    app.run(host='127.0.0.1', port=Config.ADMIN_PORT, debug=False, threaded=True)
 
 
 if __name__ == '__main__':
@@ -524,6 +525,6 @@ if __name__ == '__main__':
     logging.info(f"Account lockout: {Config.MAX_FAILED_ATTEMPTS} attempts, {Config.LOCKOUT_DURATION_HOURS}h ban")
     logging.info(f"Nginx reverse proxy mode: {Config.ENABLE_NGINX_MODE}")
 
-    logging.info(f"Starting server on http://0.0.0.0:{Config.ADMIN_PORT}")
+    logging.info(f"Starting server on http://127.0.0.1:{Config.ADMIN_PORT}")
 
     run_admin_server()

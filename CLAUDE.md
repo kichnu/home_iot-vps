@@ -9,11 +9,8 @@ IoT VPS Gateway - a Flask-based authentication proxy for IoT devices accessible 
 ## Commands
 
 ```bash
-# Run the application (development)
+# Run the application (development and production; binds 127.0.0.1, Nginx in front)
 python app.py
-
-# Run with gunicorn (production)
-gunicorn -w 4 -b 0.0.0.0:5001 app:app
 
 # Restart the systemd service (production)
 sudo systemctl restart home-iot
