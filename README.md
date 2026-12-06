@@ -134,20 +134,10 @@ server {
         return 302 /login?next=$request_uri;
     }
 
-    # One block per device (WireGuard -> LAN); every device location needs auth_request
+    # One block per device (WireGuard -> LAN), keep in sync with device_config.py
     location /device/my_device/ {
-        auth_request /api/auth-check;
-        error_page 401 = @login_redirect;
-        proxy_pass http://192.168.10.X/;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $remote_addr;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_http_version 1.1;
-        proxy_connect_timeout 10s;
-        proxy_read_timeout 30s;
-        proxy_intercept_errors on;
-        error_page 502 503 504 = @device_offline;
+        include snippets/home-iot-device.conf;
+        proxy_pass http://192.168.10.X:80/;
     }
 
     location @device_offline {
@@ -159,6 +149,31 @@ server {
     error_log /var/log/nginx/home-iot.error.log;
 }
 ```
+
+Shared device settings in `/etc/nginx/snippets/home-iot-device.conf`. Every device location must
+include it, because it carries the `auth_request` check:
+
+```nginx
+auth_request /api/auth-check;
+error_page 401 = @login_redirect;
+
+proxy_set_header Host $host;
+proxy_set_header X-Real-IP $remote_addr;
+proxy_set_header X-Forwarded-For $remote_addr;
+proxy_set_header X-Forwarded-Proto $scheme;
+proxy_http_version 1.1;
+
+proxy_connect_timeout 10s;
+proxy_send_timeout 30s;
+proxy_read_timeout 30s;
+
+proxy_intercept_errors on;
+error_page 502 503 504 = @device_offline;
+```
+
+Do not add a generic `location /api/` or unauthenticated `/device/*/health` locations: all `/api/*`
+paths belong to the Flask app (`location /`), and device health is checked by the app directly.
+Security headers (`nosniff`, `X-Frame-Options`, `Referrer-Policy`) are set by Flask, not Nginx.
 
 Set `server_tokens off;` in `/etc/nginx/nginx.conf`.
 

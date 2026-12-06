@@ -87,7 +87,7 @@ No event logging or data storage - this is purely an auth gateway.
 
 **Registration:** Requires active session (password login first). No `authenticator_attachment` restriction - accepts platform (fingerprint), cross-device (QR code), and security keys (NFC/USB).
 
-**Nginx:** `/api/webauthn/` routes require explicit proxy rule to port 5001 in Nginx config. Without it, the generic `/api/` rule routes to port 5000 (ESP32).
+**Nginx:** all `/api/*` paths (WebAuthn included) reach Flask through `location /`. Do not add a generic `location /api/` rule (the old VPS had one pointing at an unused port 5000, which broke WebAuthn until explicit rules were added). Config sketch in README.
 
 **Security:** Challenges stored in Flask session (server-side, signed). Consumed once via `session.pop()`. User verification required. Sign count validated on each auth.
 
